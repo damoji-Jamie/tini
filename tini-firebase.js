@@ -198,6 +198,18 @@
       await db.collection('logs').add(Object.assign({ uid: UID, id: MYID, at: Date.now(), date: today() }, r));
       return { ok: true };
     },
+    /* 로그인한 학생이 스스로 비밀번호 바꾸기 (지금 비밀번호를 한 번 더 확인해요) */
+    async changePassword(oldPw, newPw) {
+      const u = auth.currentUser;
+      if (!u || !MYID) return fail('다시 로그인해 주세요.', 'session');
+      if (!newPw || newPw.length < 6) return fail('새 비밀번호는 6자 이상으로 정해 주세요.');
+      if (newPw.length > 30) return fail('새 비밀번호는 30자까지 쓸 수 있어요.');
+      try { await u.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(idToEmail(MYID), fbPw(oldPw || ''))); }
+      catch (e) { return fail(/invalid-credential|wrong-password|invalid-login|user-mismatch/.test((e && e.code) || '') ? '지금 비밀번호가 맞지 않아요.' : authMsg(e)); }
+      try { await u.updatePassword(fbPw(newPw)); }
+      catch (e) { return fail(authMsg(e)); }
+      return { ok: true };
+    },
     async reportBug(id, token, text, ctx) {
       if (!auth.currentUser) return fail('로그인한 뒤에 보낼 수 있어요.');
       /* 기기 정보는 브라우저 종류만 남겨요 */

@@ -24,6 +24,7 @@ service cloud.firestore {
     }
     // 학급(cls)은 학생이 처음 한 번만 정하고, 그 뒤로는 선생님만 바꿔요
     match /users/{uid} {
+      allow write: if admin();   // 선생님: 옛 기록 이어 붙이기
       allow read: if signed();
       allow create: if me(uid) && okUser(request.resource.data);
       allow update: if (me(uid) && okUser(request.resource.data)
@@ -37,6 +38,7 @@ service cloud.firestore {
     }
     // 로그인 아이디·로그인 기기 확인값 — 본인과 선생님만
     match /private/{uid} {
+      allow write: if admin();   // 선생님: 옛 기록 이어 붙이기
       allow read: if me(uid) || admin();
       allow write: if me(uid)
         && request.resource.data.keys().hasOnly(['id', 'session', 'created', 'lastLogin', 'name'])
@@ -45,16 +47,19 @@ service cloud.firestore {
     }
     // 게임 기록 — 본인과 선생님만
     match /saves/{uid} {
+      allow write: if admin();   // 선생님: 옛 기록 이어 붙이기
       allow read: if me(uid) || admin();
       allow write: if me(uid) && num(request.resource.data, 'stars', 0, 200);
     }
     // 미션 풀이 기록 — 본인이 남기고 선생님이 봄
     match /logs/{id} {
+      allow write: if admin();   // 선생님: 옛 기록 이어 붙이기
       allow create: if signed() && request.resource.data.uid == request.auth.uid && request.resource.data.size() <= 30;
       allow read: if admin();
     }
     // 날짜별 학습 시간 — 본인이 더하고 선생님이 봄
     match /daily/{id} {
+      allow write: if admin();   // 선생님: 옛 기록 이어 붙이기
       allow create: if signed() && request.resource.data.uid == request.auth.uid && id == request.auth.uid + '_' + request.resource.data.date
         && num(request.resource.data, 'min', 0, 1440);
       allow update: if signed() && resource.data.uid == request.auth.uid && request.resource.data.uid == request.auth.uid
@@ -63,6 +68,7 @@ service cloud.firestore {
     }
     // 닉네임 중복 막기
     match /nicks/{nick} {
+      allow write: if admin();   // 선생님: 옛 기록 이어 붙이기
       allow read: if signed();
       allow create: if signed() && request.resource.data.uid == request.auth.uid && nick.size() <= 10;
       allow update: if signed() && resource.data.uid == request.auth.uid && request.resource.data.uid == request.auth.uid;
@@ -70,6 +76,7 @@ service cloud.firestore {
     }
     // 하트 — 친구 한 명에게 하나씩, 내가 보낸 하트만 만들고 지움
     match /hearts/{hid} {
+      allow write: if admin();   // 선생님: 옛 기록 이어 붙이기
       allow read: if signed();
       allow create: if signed()
         && request.resource.data.from == request.auth.uid
@@ -79,11 +86,13 @@ service cloud.firestore {
     }
     // 오류 제보·간식 교환 기록 — 보내기만, 선생님이 봄 (글자 수 제한)
     match /bugs/{id} {
+      allow write: if admin();   // 선생님: 옛 기록 이어 붙이기
       allow create: if signed() && request.resource.data.uid == request.auth.uid
         && str(request.resource.data, 'text', 1000) && str(request.resource.data, 'ctx', 3000);
       allow read: if admin();
     }
     match /snacks/{id} {
+      allow write: if admin();   // 선생님: 옛 기록 이어 붙이기
       allow create: if signed() && request.resource.data.uid == request.auth.uid && request.resource.data.size() <= 10;
       allow read: if admin();
     }
