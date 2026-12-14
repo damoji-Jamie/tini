@@ -1,11 +1,11 @@
 /* Firebase 콘솔 → 프로젝트 설정 → 내 앱(웹) 에 나오는 firebaseConfig 값을 그대로 붙여 넣어요.
-   이 값은 공개되어도 괜찮아요. (데이터 보호는 Firestore 보안 규칙이 맡아요) */
+   이 값은 공개되어도 괜찮아요. (데이터 보호는 Firestore 보안 규칙이 맡아요)
+   값을 넣기 전에는 게임이 '혼자 하기 모드'로 실행되고, 기록은 어디에도 저장되지 않아요. */
 window.FIREBASE_CONFIG = {
-  apiKey: "AIzaSyALypNnGoRy8F-XMlWI7pKeiha7XR0Q44Y",
-  authDomain: "tini-cee94.firebaseapp.com",
-  projectId: "tini-cee94",
-  storageBucket: "tini-cee94.firebasestorage.app",
-  messagingSenderId: "305938147144",
-  appId: "1:305938147144:web:7dcdd8611c0bdbe0abf57d",
-  measurementId: "G-FWGEE2R31W"
+  apiKey: "여기에_apiKey",
+  authDomain: "여기에_authDomain",
+  projectId: "여기에_projectId",
+  storageBucket: "여기에_storageBucket",
+  messagingSenderId: "여기에_messagingSenderId",
+  appId: "여기에_appId"
 };

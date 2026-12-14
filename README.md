@@ -9,7 +9,7 @@
 
 ## Firebase 준비 (한 번만)
 1. https://console.firebase.google.com 에서 프로젝트 만들기 (예: tini-lecture, 애널리틱스는 꺼도 됨)
-2. **Authentication → 시작하기 → 로그인 방법 → 이메일/비밀번호 사용 설정**
+2. **Authentication → 시작하기 → 로그인 방법 → 이메일/비밀번호** 와 **Google** 사용 설정
 3. **Firestore Database → 데이터베이스 만들기** (위치: asia-northeast3 서울, 프로덕션 모드)
 4. Firestore → **규칙** 탭에 `firestore.rules` 내용을 붙여 넣고 게시
 5. 프로젝트 설정(톱니) → 내 앱 → **웹 앱 추가(</>)** → 나오는 `firebaseConfig` 값을 `firebase-config.js`에 붙여 넣기
@@ -20,10 +20,11 @@
 주소: `https://깃허브아이디.github.io/저장소이름/`
 
 ## 선생님용 학습 기록 화면
-- 주소: `https://heewonsong1114.github.io/tini/teacher.html`
-- 게임에서 관리자 아이디 **heewon** 으로 가입한 비밀번호로 들어가요. (다른 아이디는 못 들어가요)
+- 주소: `https://damoji-jamie.github.io/tini/teacher.html`
+- **구글 계정 damoji@younghoon.sen.hs.kr** 로 들어가요. (Firebase → Authentication → 로그인 방법에서 **Google**도 사용 설정해야 해요)
+- 또는 게임에서 관리자 아이디 **teacher** 로 가입한 비밀번호로 들어가요. (다른 아이디는 못 들어가요)
 - 학생 요약 · 단원(마을)별 성취도 · 학생 상세(날짜별 학습 시간, 미션 풀이 기록) · 오류 제보, CSV 내려받기
-- 관리자 아이디를 바꾸려면 `teacher.html`의 `ADMIN_ID`와 `firestore.rules`의 `admin()` 이메일 값을 함께 바꿔요.
+- 관리자를 바꾸려면 `teacher.html`의 `ADMIN_ID`·`ADMIN_GOOGLE`과 `firestore.rules`의 `admin()` 이메일 값을 함께 바꿔요.
 
 ## 선생님이 확인하는 곳 (Firebase 콘솔 → Firestore)
 - `bugs` 오류 제보 · `snacks` 간식 교환 기록 · `users` 참가자(닉네임·레벨·별) · `private` 이름(실명)

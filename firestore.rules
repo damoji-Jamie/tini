@@ -3,8 +3,12 @@ service cloud.firestore {
   match /databases/{database}/documents {
     function signed() { return request.auth != null; }
     function me(uid) { return signed() && request.auth.uid == uid; }
-    // 관리자(선생님) 아이디 heewon — 게임 아이디를 Firebase용으로 바꾼 값이에요
-    function admin() { return signed() && request.auth.token.email == 'u686565776f6e@tini.example.com'; }
+    // 관리자(선생님): 게임 아이디 teacher (Firebase용으로 바꾼 값) 또는 구글 계정 damoji@younghoon.sen.hs.kr
+    function admin() {
+      return signed() && (
+        request.auth.token.email == 'u74656163686572@tini.example.com' ||
+        (request.auth.token.email == 'damoji@younghoon.sen.hs.kr' && request.auth.token.email_verified == true));
+    }
 
     // 친구들 탭에 보이는 정보 (닉네임, 티니 옷, 레벨, 별) — 로그인한 사람은 볼 수 있고, 본인만 고침
     match /users/{uid} {
