@@ -89,10 +89,15 @@ firebase.initializeApp(FIREBASE_CONFIG);
 const auth = firebase.auth(), db = firebase.firestore();
 
 /* ---------- 데이터 (실시간) ---------- */
-const D = { users: {}, priv: {}, saves: {}, logs: [], daily: [], bugs: [] };
+const D = { users: {}, priv: {}, saves: {}, logs: [], daily: [], bugs: [], cfg: {} };
+const LEAGUE = { classes: ['2-2', '2-5', '2-8', '2-11'], goal: 300, rank: 'total' };
+const lg = () => { const c = Object.assign({}, LEAGUE, D.cfg); if (!Array.isArray(c.classes) || !c.classes.length) c.classes = LEAGUE.classes; return c; };
+/* 입력 칸을 쓰는 중에는 화면을 다시 그리지 않아요 */
+const typing = () => { const a = document.activeElement; return a && app.contains(a) && /INPUT|SELECT|TEXTAREA/.test(a.tagName); };
+function later() { clearTimeout(redraw); redraw = setTimeout(() => typing() ? later() : render(), 300); }
 let unsubs = [], tab = 'sum', sortKey = 'id', sortDir = 1, pick = null, redraw = null;
 function watch() {
-  const on = (q, f) => unsubs.push(q.onSnapshot(s => { f(s); $('live').textContent = '실시간 반영 중 · ' + fmtDate(Date.now()); clearTimeout(redraw); redraw = setTimeout(render, 300); },
+  const on = (q, f) => unsubs.push(q.onSnapshot(s => { f(s); $('live').textContent = '실시간 반영 중 · ' + fmtDate(Date.now()); later(); },
     e => { $('live').textContent = '불러오기 오류: ' + e.code; }));
   const map = k => s => { const m = {}; s.forEach(d => m[d.id] = d.data()); D[k] = m; };
   const arr = k => s => { const a = []; s.forEach(d => a.push(d.data())); D[k] = a; };
@@ -102,6 +107,7 @@ function watch() {
   on(db.collection('logs'), arr('logs'));
   on(db.collection('daily'), arr('daily'));
   on(db.collection('bugs'), arr('bugs'));
+  on(db.doc('config/league'), d => { D.cfg = d.exists ? d.data() : {}; });
 }
 
 /* ---------- 학생별로 정리 ---------- */
@@ -116,7 +122,7 @@ function students() {
     const days = D.daily.filter(d => d.uid === uid);
     const stars = js.stars || {};
     return {
-      uid, id: u.id || '', nick: u.nick || '', lv: rp.lv || '',
+      uid, id: u.id || '', nick: u.nick || '', cls: u.cls || '', lv: rp.lv || '',
       stars: sv.stars || 0, cleared: Object.values(stars).filter(v => v > 0).length,
       min: sv.playMin || 0, min7: days.filter(d => d.date >= wk).reduce((a, d) => a + (d.min || 0), 0),
       runs: logs.length, acc: pct(right, tot), wrong: rp.wrong ?? (js.wrong || []).length,
@@ -135,18 +141,20 @@ function villages(list) {
 function render() {
   const S = students();
   if (pick && !S.some(s => s.uid === pick)) pick = null;
-  const tabs = [['sum', '학생 요약'], ['unit', '단원별 성취도'], ['one', '학생 상세'], ['bug', '오류 제보 (' + D.bugs.length + ')']];
+  const tabs = [['sum', '학생 요약'], ['unit', '단원별 성취도'], ['one', '학생 상세'], ['league', '학급 대항전'], ['bug', '오류 제보 (' + D.bugs.length + ')']];
   let h = `<nav class="tabs" role="tablist">${tabs.map(([k, n]) => `<button role="tab" data-t="${k}" aria-selected="${tab === k}">${n}</button>`).join('')}</nav>`;
   if (!S.length) h += '<div class="card">아직 가입한 학생이 없어요. 학생이 게임에 가입하면 여기에 바로 나타나요.</div>';
   else if (tab === 'sum') h += viewSum(S);
   else if (tab === 'unit') h += viewUnit(S);
   else if (tab === 'one') h += viewOne(S);
+  else if (tab === 'league') h += viewLeague(S);
   if (tab === 'bug') h += viewBug();
   const y = window.scrollY; app.innerHTML = h; window.scrollTo(0, y);
   app.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { tab = b.dataset.t; render(); });
-  app.querySelectorAll('th[data-k]').forEach(th => th.onclick = () => { const k = th.dataset.k; sortDir = sortKey === k ? -sortDir : (k === 'id' || k === 'nick' ? 1 : -1); sortKey = k; render(); });
+  app.querySelectorAll('th[data-k]').forEach(th => th.onclick = () => { const k = th.dataset.k; sortDir = sortKey === k ? -sortDir : (k === 'id' || k === 'nick' || k === 'cls' ? 1 : -1); sortKey = k; render(); });
   app.querySelectorAll('tr[data-u]').forEach(tr => tr.onclick = () => { pick = tr.dataset.u; tab = 'one'; render(); });
   if ($('pick')) $('pick').onchange = e => { pick = e.target.value; render(); };
+  if (tab === 'league') bindLeague();
 }
 function sorted(S) {
   return S.slice().sort((a, b) => { const x = a[sortKey] ?? -1, y = b[sortKey] ?? -1; return (typeof x === 'string' ? x.localeCompare(y, 'ko') : x - y) * sortDir; });
@@ -154,7 +162,7 @@ function sorted(S) {
 function viewSum(S) {
   const act = S.filter(s => s.min7 > 0).length, totMin = S.reduce((a, s) => a + s.min, 0);
   const R = S.reduce((a, s) => a + s.logs.filter(l => !l.review).reduce((x, l) => x + (l.right || 0), 0), 0), T = S.reduce((a, s) => a + s.logs.filter(l => !l.review).reduce((x, l) => x + (l.tot || 0), 0), 0);
-  const cols = [['id', '아이디', 'l'], ['nick', '닉네임', 'l'], ['lv', '레벨'], ['stars', '총 별'], ['cleared', '깬 미션'], ['min', '총 학습 시간'], ['min7', '최근 7일'], ['runs', '미션 횟수'], ['acc', '정답률'], ['wrong', '오답 상자'], ['last', '최근 접속']];
+  const cols = [['id', '아이디', 'l'], ['nick', '닉네임', 'l'], ['cls', '학급'], ['lv', '레벨'], ['stars', '총 별'], ['cleared', '깬 미션'], ['min', '총 학습 시간'], ['min7', '최근 7일'], ['runs', '미션 횟수'], ['acc', '정답률'], ['wrong', '오답 상자'], ['last', '최근 접속']];
   return `<div class="kpis">
     <div class="kpi"><small>가입한 학생</small><b>${S.length}명</b></div>
     <div class="kpi"><small>최근 7일 공부한 학생</small><b>${act}명</b></div>
@@ -162,7 +170,7 @@ function viewSum(S) {
     <div class="kpi"><small>전체 정답률 (미션)</small><b>${pct(R, T) ?? '-'}${T ? '%' : ''}</b></div></div>
   <div class="card"><p class="muted" style="margin-top:0">제목을 누르면 정렬돼요. 학생 줄을 누르면 상세 기록을 볼 수 있어요. 정답률·미션 횟수·날짜별 시간은 이 기록 화면을 만든 뒤부터 쌓여요.</p>
   <div class="tablewrap"><table><thead><tr>${cols.map(([k, n, c]) => `<th data-k="${k}" class="${c || ''}">${n}${sortKey === k ? (sortDir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead><tbody>
-  ${sorted(S).map(s => `<tr class="click" data-u="${esc(s.uid)}"><td class="l">${esc(s.id)}</td><td class="l">${esc(s.nick)}</td><td>${esc(s.lv)}</td><td>${s.stars}</td><td>${s.cleared}</td><td>${fmtMin(s.min)}</td><td>${fmtMin(s.min7)}</td><td>${s.runs}</td><td>${s.acc == null ? '-' : s.acc + '%'}</td><td>${s.wrong}</td><td>${fmtDate(s.last)}</td></tr>`).join('')}
+  ${sorted(S).map(s => `<tr class="click" data-u="${esc(s.uid)}"><td class="l">${esc(s.id)}</td><td class="l">${esc(s.nick)}</td><td>${esc(s.cls || '-')}</td><td>${esc(s.lv)}</td><td>${s.stars}</td><td>${s.cleared}</td><td>${fmtMin(s.min)}</td><td>${fmtMin(s.min7)}</td><td>${s.runs}</td><td>${s.acc == null ? '-' : s.acc + '%'}</td><td>${s.wrong}</td><td>${fmtDate(s.last)}</td></tr>`).join('')}
   </tbody></table></div></div>`;
 }
 function viewUnit(S) {
@@ -211,6 +219,49 @@ function viewOne(S) {
    ${L.map(l => `<tr><td>${fmtDate(l.at)}</td><td class="l">${esc(l.nation)}</td><td class="l">${esc(l.wname)}</td><td class="l">${l.review ? '오답 보물상자 (' + (l.cleared || 0) + '문제 정리)' : (l.no ? l.no + '. ' : '') + esc(l.sname)}</td><td>${l.right}/${l.tot}</td><td>${pct(l.right, l.tot) ?? '-'}${l.tot ? '%' : ''}</td><td>${l.review ? '-' : '★'.repeat(l.stars || 0)}</td><td>${Math.max(1, Math.round((l.ms || 0) / 60000))}분</td></tr>`).join('')}
   </tbody></table></div>` : '<p class="muted">아직 기록이 없어요. 학생이 미션을 끝내면 바로 나타나요.</p>'}</div>`;
 }
+function viewLeague(S) {
+  const c = lg(), goal = Math.max(1, Math.round(+c.goal) || LEAGUE.goal), byAvg = c.rank === 'avg';
+  const C = c.classes.map(k => {
+    const m = S.filter(s => s.cls === k), tot = m.reduce((a, s) => a + s.stars, 0);
+    const R = m.reduce((a, s) => a + s.logs.filter(l => !l.review).reduce((x, l) => x + (l.right || 0), 0), 0), T = m.reduce((a, s) => a + s.logs.filter(l => !l.review).reduce((x, l) => x + (l.tot || 0), 0), 0);
+    return { k, n: m.length, tot, avg: m.length ? tot / m.length : 0, min7: m.reduce((a, s) => a + s.min7, 0), acc: pct(R, T) };
+  }).sort((a, b) => byAvg ? b.avg - a.avg || b.tot - a.tot : b.tot - a.tot || b.avg - a.avg);
+  let rk = 0, prev = null; C.forEach((x, i) => { const v = byAvg ? x.avg : x.tot; if (v !== prev) { rk = i + 1; prev = v; } x.rk = rk; });
+  const none = S.filter(s => !c.classes.includes(s.cls));
+  const L = S.slice().sort((a, b) => (a.cls || '~').localeCompare(b.cls || '~', 'ko', { numeric: true }) || a.id.localeCompare(b.id, 'ko'));
+  return `<div class="card"><h3 style="margin-top:0">대항전 설정</h3>
+   <p class="muted" style="margin-top:0">학생 화면의 🏆 대항전 버튼에 바로 반영돼요.</p>
+   <div class="row">
+    <div><label for="lgGoal">공동 목표 (반마다 모을 별 수)</label><input id="lgGoal" type="number" min="1" step="1" value="${goal}"></div>
+    <div><label for="lgRank">순위 기준</label><select id="lgRank"><option value="total" ${byAvg ? '' : 'selected'}>반 전체 별 합계</option><option value="avg" ${byAvg ? 'selected' : ''}>한 사람당 평균 별</option></select></div>
+    <div style="min-width:260px"><label for="lgCls">학급 목록 (쉼표로 구분)</label><input id="lgCls" value="${esc(c.classes.join(', '))}"></div>
+    <div style="min-width:0"><button class="primary" id="lgSave">저장</button></div></div>
+   <p class="msg" id="lgMsg" style="color:var(--good)"></p></div>
+  <div class="card"><h3 style="margin-top:0">학급별 현황</h3><div class="tablewrap"><table><thead><tr>
+   <th class="nosort">순위</th><th class="nosort l">학급</th><th class="nosort">참가 학생</th><th class="nosort">별 합계</th><th class="nosort l" style="min-width:180px">목표 달성률</th><th class="nosort">1인 평균 별</th><th class="nosort">최근 7일 학습 시간</th><th class="nosort">정답률</th></tr></thead><tbody>
+   ${C.map(x => { const p = Math.min(100, Math.round(x.tot / goal * 100)); return `<tr><td><b>${x.rk}</b></td><td class="l"><b>${esc(x.k)}반</b></td><td>${x.n}명</td><td>${x.tot}</td><td class="l"><div class="bars" style="grid-template-columns:1fr 46px"><div class="bar"><i style="width:${p}%"></i></div><span class="muted">${p}%</span></div></td><td>${x.avg.toFixed(1)}</td><td>${fmtMin(x.min7)}</td><td>${x.acc == null ? '-' : x.acc + '%'}</td></tr>`; }).join('')}
+   </tbody></table></div></div>
+  <div class="card"><h3 style="margin-top:0">학생 학급 정하기</h3>
+   <p class="muted" style="margin-top:0">학생은 처음 로그인할 때 반을 직접 골라요. 잘못 고른 학생은 여기서 바꿔 주세요. ${none.length ? `<b style="color:var(--bad)">아직 반을 안 고른 학생 ${none.length}명</b>` : ''}</p>
+   <div class="tablewrap"><table><thead><tr><th class="nosort l">아이디</th><th class="nosort l">닉네임</th><th class="nosort">총 별</th><th class="nosort l">학급</th></tr></thead><tbody>
+   ${L.map(s => `<tr><td class="l">${esc(s.id)}</td><td class="l">${esc(s.nick)}</td><td>${s.stars}</td><td class="l"><select data-cls="${esc(s.uid)}" style="width:auto;padding:4px 8px"><option value="">미정</option>${c.classes.map(k => `<option value="${esc(k)}" ${s.cls === k ? 'selected' : ''}>${esc(k)}반</option>`).join('')}${s.cls && !c.classes.includes(s.cls) ? `<option value="${esc(s.cls)}" selected>${esc(s.cls)}반 (목록에 없음)</option>` : ''}</select></td></tr>`).join('')}
+   </tbody></table></div></div>`;
+}
+function bindLeague() {
+  $('lgSave').onclick = async () => {
+    const goal = Math.round(+$('lgGoal').value), classes = $('lgCls').value.split(/[,，]/).map(x => x.trim().replace(/반$/, '')).filter(Boolean);
+    if (!(goal > 0)) { $('lgMsg').style.color = 'var(--bad)'; $('lgMsg').textContent = '목표 별 수를 1 이상으로 적어 주세요.'; return; }
+    if (!classes.length) { $('lgMsg').style.color = 'var(--bad)'; $('lgMsg').textContent = '학급을 하나 이상 적어 주세요.'; return; }
+    try { await db.doc('config/league').set({ goal, rank: $('lgRank').value, classes: [...new Set(classes)] }, { merge: true }); $('lgMsg').style.color = 'var(--good)'; $('lgMsg').textContent = '저장했어요.'; document.activeElement.blur(); }
+    catch (e) { $('lgMsg').style.color = 'var(--bad)'; $('lgMsg').textContent = '저장하지 못했어요. Firestore 규칙을 새로 게시했는지 확인해 주세요. (' + e.code + ')'; }
+  };
+  app.querySelectorAll('select[data-cls]').forEach(sel => sel.onchange = async () => {
+    const v = sel.value; sel.disabled = true;
+    try { await db.doc('users/' + sel.dataset.cls).update({ cls: v ? v : firebase.firestore.FieldValue.delete() }); }
+    catch (e) { alert('바꾸지 못했어요. Firestore 규칙을 새로 게시했는지 확인해 주세요. (' + e.code + ')'); }
+    sel.disabled = false; sel.blur(); later();
+  });
+}
 function viewBug() {
   const B = D.bugs.slice().sort((a, b) => b.at - a.at);
   return `<div class="card">${B.length ? `<div class="tablewrap"><table><thead><tr><th class="nosort">날짜</th><th class="nosort l">아이디</th><th class="nosort l">내용</th><th class="nosort l">화면 정보</th></tr></thead><tbody>
@@ -224,8 +275,8 @@ function csv(name, rows) {
 }
 $('csvSum').onclick = () => {
   const S = sorted(students()), V = villages(S);
-  csv('티니_학생요약', [['아이디', '닉네임', '레벨', '총 별', '깬 미션', '총 학습 시간(분)', '최근 7일(분)', '미션 횟수', '정답률(%)', '오답 상자', '최근 접속', ...V.map(v => v.name + ' 별(최대 ' + v.all + ')')],
-    ...S.map(s => [s.id, s.nick, s.lv, s.stars, s.cleared, s.min, s.min7, s.runs, s.acc ?? '', s.wrong, s.last ? new Date(s.last).toLocaleString('ko-KR') : '', ...V.map(v => { const x = s.vill.find(y => y.w === v.w); return x ? x.got : ''; })])]);
+  csv('티니_학생요약', [['아이디', '닉네임', '학급', '레벨', '총 별', '깬 미션', '총 학습 시간(분)', '최근 7일(분)', '미션 횟수', '정답률(%)', '오답 상자', '최근 접속', ...V.map(v => v.name + ' 별(최대 ' + v.all + ')')],
+    ...S.map(s => [s.id, s.nick, s.cls, s.lv, s.stars, s.cleared, s.min, s.min7, s.runs, s.acc ?? '', s.wrong, s.last ? new Date(s.last).toLocaleString('ko-KR') : '', ...V.map(v => { const x = s.vill.find(y => y.w === v.w); return x ? x.got : ''; })])]);
 };
 $('csvLog').onclick = () => {
   csv('티니_풀이기록', [['날짜', '시각', '아이디', '나라', '마을', '미션 번호', '미션', '맞힌 문제', '문제 수', '정답률(%)', '별', '걸린 시간(초)', '오답 보물상자'],

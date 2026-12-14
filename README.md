@@ -4,6 +4,7 @@
 - `index.html` — 게임 (기존 티니와 같음, 서버 연결만 Firebase로 바뀜)
 - `tini-firebase.js` — 로그인·저장·친구들·하트·오류 제보를 Firebase로 처리
 - `tini-limit.js` — **하루 학습 시간 제한** (학생 아이디마다 하루 최대 2시간, 파일 맨 위 `LIMIT_MIN`에서 분 단위로 바꿔요)
+- `tini-league.js` — **학급 대항전** (학생이 처음에 반을 고르고, 🏆 버튼으로 반별 별 합계·공동 목표·순위를 봐요. 설정은 선생님 기록 화면의 '학급 대항전' 탭)
 - `firebase-config.js` — **Firebase 설정값을 넣는 곳**
 - `firestore.rules` — Firestore 보안 규칙 (콘솔의 '규칙' 탭에 붙여 넣기)
 - `vendor/` — Firebase 프로그램 파일 (학교 인터넷에서 외부 사이트가 막혀도 되도록 같이 올림)

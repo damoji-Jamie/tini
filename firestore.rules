@@ -11,9 +11,17 @@ service cloud.firestore {
     }
 
     // 친구들 탭에 보이는 정보 (닉네임, 티니 옷, 레벨, 별) — 로그인한 사람은 볼 수 있고, 본인만 고침
+    // 학급(cls)은 학생이 처음 한 번만 정하고, 그 뒤로는 선생님만 바꿔요
     match /users/{uid} {
       allow read: if signed();
-      allow create, update: if me(uid);
+      allow create: if me(uid);
+      allow update: if (me(uid) && (!('cls' in resource.data) || request.resource.data.get('cls', null) == resource.data.cls))
+        || (admin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cls']));
+    }
+    // 학급 대항전 설정 (학급 목록·목표·순위 기준) — 모두 읽고 선생님만 고침
+    match /config/{doc} {
+      allow read: if signed();
+      allow write: if admin();
     }
     // 이름(실명)·로그인 기기 정보 — 본인과 선생님만
     match /private/{uid} {
