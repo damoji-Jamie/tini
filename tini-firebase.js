@@ -142,7 +142,8 @@
         });
       } catch (e) {
         if (e && e.taken) return fail('다른 친구가 이미 쓰고 있는 닉네임이에요. 다른 닉네임을 정해 주세요.');
-        throw e;
+        console.error('[티니] 닉네임 저장 오류', e);
+        return fail('닉네임을 저장하지 못했어요. 선생님께 알려 주세요: ' + ((e && (e.code || e.message)) || e));
       }
       return { ok: true, nick: n };
     },
@@ -196,7 +197,7 @@
 
   window.TINI_FB = {
     ready: true,
-    call(fn, ...args) { if (!API[fn]) return Promise.reject(new Error('없는 함수: ' + fn)); return API[fn](...args); },
+    call(fn, ...args) { if (!API[fn]) return Promise.reject(new Error('없는 함수: ' + fn)); return API[fn](...args).catch(e => { console.error('[티니] ' + fn + ' 오류', e); throw e; }); },
     /* 친구들·하트가 바뀌면 cb를 불러요 (실시간 갱신) */
     watchFriends(cb) { friendCbs.add(cb); return () => friendCbs.delete(cb); },
     async signOut() { stopWatch(); UID = MYID = TOKEN = null; kicked = false; try { await auth.signOut(); } catch (e) {} }
