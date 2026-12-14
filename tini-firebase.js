@@ -59,7 +59,15 @@
   }
   function stopWatch() { unsubs.forEach(f => f()); unsubs = []; usersMap = {}; hearts = []; watchReady = null; }
 
-  function uidOf(id) { return Object.keys(usersMap).find(k => usersMap[k].id === id) || null; }
+  /* 친구들 탭에는 로그인 아이디 대신 내부 번호(uid)를 써요. 내 줄만 내 아이디로 보여 줘요 */
+  function uidOf(id) { return id === MYID ? UID : (usersMap[id] ? id : null); }
+  /* 다른 학생이 올린 값은 화면에 넣기 전에 안전한 글자만 남겨요 (닉네임에 코드를 넣는 공격 막기) */
+  const escH = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const clean = v => typeof v === 'string' ? v.replace(/[^\w:.\-가-힣]/g, '')
+    : Array.isArray(v) ? v.map(clean)
+    : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [clean(k), clean(x)]))
+    : typeof v === 'number' && isFinite(v) ? v : typeof v === 'boolean' ? v : null;
+  const num = v => (typeof v === 'number' && isFinite(v) ? v : 0);
   function heartCount(uid) { return hearts.filter(h => h.to === uid).length; }
 
   async function loadMine() {
@@ -71,7 +79,9 @@
   }
   async function begin(user, id) {
     UID = user.uid; MYID = id; kicked = false;
-    await db.doc('users/' + UID).set({ id }, { merge: true });
+    /* 로그인 아이디는 본인과 선생님만 보는 private 문서에만 두고, 친구들이 보는 users 문서에서는 지워요 */
+    await db.doc('private/' + UID).set({ id }, { merge: true });
+    await db.doc('users/' + UID).set({ id: firebase.firestore.FieldValue.delete() }, { merge: true });
   }
 
   /* ---------- 예전 앱스스크립트 함수들 ---------- */
@@ -82,8 +92,8 @@
       catch (e) { return fail(authMsg(e)); }
       TOKEN = newToken();
       await begin(cred.user, id);
-      await db.doc('users/' + UID).set({ id, nick: '', pub: true, created: Date.now(), stars: 0, love: 0 }, { merge: true });
-      await db.doc('private/' + UID).set({ name: name || '', session: TOKEN, created: Date.now() }, { merge: true });
+      await db.doc('users/' + UID).set({ nick: '', pub: true, created: Date.now(), stars: 0, love: 0 }, { merge: true });
+      await db.doc('private/' + UID).set({ session: TOKEN, created: Date.now() }, { merge: true });
       lastMin = 0;
       startWatch();
       return { ok: true, token: TOKEN, nick: '', data: null };
@@ -155,10 +165,10 @@
       const pub = !me.exists || me.data().pub !== false;
       const list = Object.keys(usersMap).filter(u => usersMap[u].nick).map(u => {
         const d = usersMap[u], hs = hearts.filter(h => h.to === u);
-        return { id: d.id, nick: d.nick, eq: d.eq || {}, love: d.love || 0, pets: d.pets || null, lvAt: d.lvAt || {},
-          stars: d.stars || 0, hearts: hs.length, hAt: hs.reduce((m, h) => Math.max(m, h.at || 0), 0) };
+        return { id: u === UID ? MYID : u, nick: escH(d.nick), eq: clean(d.eq) || {}, love: num(d.love), pets: clean(d.pets), lvAt: clean(d.lvAt) || {},
+          stars: num(d.stars), hearts: hs.length, hAt: hs.reduce((m, h) => Math.max(m, num(h.at)), 0) };
       });
-      const liked = hearts.filter(h => h.from === UID && usersMap[h.to]).map(h => usersMap[h.to].id);
+      const liked = hearts.filter(h => h.from === UID && usersMap[h.to]).map(h => h.to);
       return { ok: true, list, liked, pub };
     },
     async toggleHeart(id, token, targetId) {
@@ -190,6 +200,11 @@
     },
     async reportBug(id, token, text, ctx) {
       if (!auth.currentUser) return fail('로그인한 뒤에 보낼 수 있어요.');
+      /* 기기 정보는 브라우저 종류만 남겨요 */
+      const ua = navigator.userAgent, br = /Edg\//.test(ua) ? 'Edge' : /Whale/.test(ua) ? 'Whale' : /SamsungBrowser/.test(ua) ? 'Samsung' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : /Firefox\//.test(ua) ? 'Firefox' : '기타';
+      const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad|iPod/.test(ua) ? 'iOS' : /Windows/.test(ua) ? 'Windows' : /Mac OS/.test(ua) ? 'Mac' : /CrOS/.test(ua) ? 'ChromeOS' : '기타';
+      ctx = String(ctx || '').split(ua.slice(0, 140)).join(br + ' · ' + os).slice(0, 3000);
+      text = String(text || '').slice(0, 1000);
       await db.collection('bugs').add({ uid: auth.currentUser.uid, id: id || MYID || '', text, ctx, at: Date.now(), when: new Date().toLocaleString('ko-KR') });
       return { ok: true };
     }

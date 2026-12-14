@@ -115,14 +115,15 @@ function students() {
   const week = Date.now() - 7 * 864e5, wk = dayKey(new Date(week));
   return Object.keys(D.users).map(uid => {
     const u = D.users[uid], p = D.priv[uid] || {}, sv = D.saves[uid] || {}, rp = sv.report || {};
-    if (u.id === ADMIN_ID) return null;
+    const id = p.id || u.id || '';   /* 로그인 아이디는 private 문서에 있어요 */
+    if (id === ADMIN_ID) return null;
     let js = {}; try { js = JSON.parse(sv.json || '{}') || {}; } catch (e) {}
     const logs = D.logs.filter(l => l.uid === uid && !l.review);
     const right = logs.reduce((a, l) => a + (l.right || 0), 0), tot = logs.reduce((a, l) => a + (l.tot || 0), 0);
     const days = D.daily.filter(d => d.uid === uid);
     const stars = js.stars || {};
     return {
-      uid, id: u.id || '', nick: u.nick || '', cls: u.cls || '', lv: rp.lv || '',
+      uid, id, nick: u.nick || '', cls: u.cls || '', lv: rp.lv || '',
       stars: sv.stars || 0, cleared: Object.values(stars).filter(v => v > 0).length,
       min: sv.playMin || 0, min7: days.filter(d => d.date >= wk).reduce((a, d) => a + (d.min || 0), 0),
       runs: logs.length, acc: pct(right, tot), wrong: rp.wrong ?? (js.wrong || []).length,

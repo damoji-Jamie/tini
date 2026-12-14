@@ -122,19 +122,19 @@
     const d = box('<h2>학급 대항전</h2><p class="lg-sub">불러오는 중…</p>', true);
     await loadCfg();
     const rows = [];
-    try { const s = await db.collection('users').get(); s.forEach(x => rows.push(x.data())); }
+    try { const s = await db.collection('users').get(); s.forEach(x => rows.push(Object.assign({}, x.data(), { uid: x.id }))); }
     catch (e) { if (document.body.contains(d)) { d.querySelector('.lg-card').innerHTML = '<h2>학급 대항전</h2><p class="lg-sub">불러오지 못했어요. 잠시 후 다시 해 보세요.</p><button type="button" class="lg-go" id="lgX">닫기</button>'; d.querySelector('#lgX').onclick = close; } return; }
     if (!document.body.contains(d) || !me) return;
     const goal = Math.max(1, Math.round(+cfg.goal) || DEFAULT.goal), byAvg = cfg.rank === 'avg';
     const C = cfg.classes.map(c => {
-      const m = rows.filter(u => u.cls === c && !FREE_IDS.includes(u.id));
+      const m = rows.filter(u => u.cls === c);
       const tot = m.reduce((a, u) => a + (u.stars || 0), 0);
       return { c, m, n: m.length, tot, avg: m.length ? tot / m.length : 0 };
     }).sort((a, b) => byAvg ? b.avg - a.avg || b.tot - a.tot : b.tot - a.tot || b.avg - a.avg);
     let rk = 0, prev = null;
     C.forEach((x, i) => { const v = byAvg ? x.avg : x.tot; if (v !== prev) { rk = i + 1; prev = v; } x.rk = rk; });
     const medal = r => ['🥇', '🥈', '🥉'][r - 1] || r;
-    const mine = C.find(x => x.c === me.cls), my = rows.find(u => u.id === me.id) || {};
+    const mine = C.find(x => x.c === me.cls), my = rows.find(u => u.uid === me.uid) || {};
     const top = mine ? mine.m.filter(u => u.pub !== false && u.nick).sort((a, b) => (b.stars || 0) - (a.stars || 0)).slice(0, 5) : [];
     d.querySelector('.lg-card').innerHTML = `<h2>🏆 학급 대항전</h2>
       <p class="lg-sub">공동 목표: 반마다 <b>별 ${goal}개</b> 모으기<br>순위 기준: ${byAvg ? '한 사람당 평균 별' : '반 전체 별 합계'}</p>

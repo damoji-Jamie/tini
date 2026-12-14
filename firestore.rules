@@ -9,45 +9,62 @@ service cloud.firestore {
         request.auth.token.email == 'u74656163686572@tini.example.com' ||
         (request.auth.token.email == 'damoji@younghoon.sen.hs.kr' && request.auth.token.email_verified == true));
     }
+    function num(d, k, lo, hi) { return !(k in d) || (d[k] is number && d[k] >= lo && d[k] <= hi); }
+    function str(d, k, n) { return !(k in d) || (d[k] is string && d[k].size() <= n); }
 
-    // 친구들 탭에 보이는 정보 (닉네임, 티니 옷, 레벨, 별) — 로그인한 사람은 볼 수 있고, 본인만 고침
+    // 친구들이 보는 정보 — 정해진 칸만, 닉네임은 한글·영문·숫자만 (코드를 넣는 공격 막기)
+    // 로그인 아이디는 여기에 두지 않아요 (private 문서에만)
+    function okUser(d) {
+      return d.keys().hasOnly(['nick', 'pub', 'created', 'stars', 'love', 'eq', 'pets', 'lvAt', 'updated', 'cls'])
+        && (!('nick' in d) || (d.nick is string && d.nick.matches('^[0-9A-Za-z가-힣_ ]{0,10}$')))
+        && num(d, 'stars', 0, 200) && num(d, 'love', 0, 1000000000)
+        && (!('pub' in d) || d.pub is bool)
+        && str(d, 'cls', 10)
+        && (!('eq' in d) || d.eq is map) && (!('lvAt' in d) || d.lvAt is map);
+    }
     // 학급(cls)은 학생이 처음 한 번만 정하고, 그 뒤로는 선생님만 바꿔요
     match /users/{uid} {
       allow read: if signed();
-      allow create: if me(uid);
-      allow update: if (me(uid) && (!('cls' in resource.data) || request.resource.data.get('cls', null) == resource.data.cls))
-        || (admin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cls']));
+      allow create: if me(uid) && okUser(request.resource.data);
+      allow update: if (me(uid) && okUser(request.resource.data)
+                        && (!('cls' in resource.data) || request.resource.data.get('cls', null) == resource.data.cls))
+        || (admin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cls']) && str(request.resource.data, 'cls', 10));
     }
-    // 학급 대항전 설정 (학급 목록·목표·순위 기준) — 모두 읽고 선생님만 고침
+    // 학급 대항전 설정 — 모두 읽고 선생님만 고침
     match /config/{doc} {
       allow read: if signed();
       allow write: if admin();
     }
-    // 이름(실명)·로그인 기기 정보 — 본인과 선생님만
+    // 로그인 아이디·로그인 기기 확인값 — 본인과 선생님만
     match /private/{uid} {
       allow read: if me(uid) || admin();
-      allow write: if me(uid);
+      allow write: if me(uid)
+        && request.resource.data.keys().hasOnly(['id', 'session', 'created', 'lastLogin', 'name'])
+        && str(request.resource.data, 'id', 20) && str(request.resource.data, 'session', 60)
+        && (!('name' in request.resource.data) || request.resource.data.name == '');
     }
     // 게임 기록 — 본인과 선생님만
     match /saves/{uid} {
       allow read: if me(uid) || admin();
-      allow write: if me(uid);
+      allow write: if me(uid) && num(request.resource.data, 'stars', 0, 200);
     }
     // 미션 풀이 기록 — 본인이 남기고 선생님이 봄
     match /logs/{id} {
-      allow create: if signed() && request.resource.data.uid == request.auth.uid;
+      allow create: if signed() && request.resource.data.uid == request.auth.uid && request.resource.data.size() <= 30;
       allow read: if admin();
     }
     // 날짜별 학습 시간 — 본인이 더하고 선생님이 봄
     match /daily/{id} {
-      allow create: if signed() && request.resource.data.uid == request.auth.uid && id == request.auth.uid + '_' + request.resource.data.date;
-      allow update: if signed() && resource.data.uid == request.auth.uid && request.resource.data.uid == request.auth.uid;
+      allow create: if signed() && request.resource.data.uid == request.auth.uid && id == request.auth.uid + '_' + request.resource.data.date
+        && num(request.resource.data, 'min', 0, 1440);
+      allow update: if signed() && resource.data.uid == request.auth.uid && request.resource.data.uid == request.auth.uid
+        && num(request.resource.data, 'min', 0, 1440);
       allow read: if admin() || (signed() && resource.data.uid == request.auth.uid);
     }
     // 닉네임 중복 막기
     match /nicks/{nick} {
       allow read: if signed();
-      allow create: if signed() && request.resource.data.uid == request.auth.uid;
+      allow create: if signed() && request.resource.data.uid == request.auth.uid && nick.size() <= 10;
       allow update: if signed() && resource.data.uid == request.auth.uid && request.resource.data.uid == request.auth.uid;
       allow delete: if signed() && resource.data.uid == request.auth.uid;
     }
@@ -60,13 +77,14 @@ service cloud.firestore {
         && hid == request.auth.uid + '_' + request.resource.data.to;
       allow delete: if signed() && resource.data.from == request.auth.uid;
     }
-    // 오류 제보·간식 교환 기록 — 보내기만, 선생님이 봄
+    // 오류 제보·간식 교환 기록 — 보내기만, 선생님이 봄 (글자 수 제한)
     match /bugs/{id} {
-      allow create: if signed() && request.resource.data.uid == request.auth.uid;
+      allow create: if signed() && request.resource.data.uid == request.auth.uid
+        && str(request.resource.data, 'text', 1000) && str(request.resource.data, 'ctx', 3000);
       allow read: if admin();
     }
     match /snacks/{id} {
-      allow create: if signed() && request.resource.data.uid == request.auth.uid;
+      allow create: if signed() && request.resource.data.uid == request.auth.uid && request.resource.data.size() <= 10;
       allow read: if admin();
     }
   }
