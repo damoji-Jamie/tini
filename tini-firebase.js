@@ -23,8 +23,53 @@
 
   let UID = null, MYID = null, TOKEN = null, kicked = false, lastMin = null;
   const today = () => { const t = new Date(); return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); };
-  let unsubs = [], usersMap = {}, hearts = [], watchReady = null, lastPublic = '';
+  let unsubs = [], lastPublic = '';
   const friendCbs = new Set();
+  const FV = firebase.firestore.FieldValue, FP = firebase.firestore.FieldPath;
+
+  /* ---------- 친구·대항전 정보: 반마다 문서 하나(board/2-2 …)에 모아 둬요 ----------
+     예전에는 모든 학생 정보를 실시간으로 계속 받아서, 사람이 많으면 무료 사용량이 금방 바닥났어요.
+     이제는 친구들 탭이나 🏆 대항전을 열 때만 반 문서 몇 개를 읽고, 90초 동안 다시 써요.
+     카드 칸: n 닉네임 · p 공개 · s 별 · l 애정 · e 옷 · q 펫 · v 레벨 기록 · lk 내가 하트 준 친구 {uid: 시각} */
+  const BOARD_TTL = 90 * 1000;
+  let MYB = 'none', myCard = null, boardCache = null, boardLoading = null;
+  const bidOf = cls => (typeof cls === 'string' && /^[0-9A-Za-z가-힣\-]{1,10}$/.test(cls)) ? cls : 'none';
+  function loadBoard(force) {
+    if (!force && boardCache && Date.now() - boardCache.at < BOARD_TTL) return Promise.resolve(boardCache.m);
+    if (boardLoading) return boardLoading;
+    boardLoading = db.collection('board').get().then(q => {
+      const m = {};
+      q.forEach(d => { const x = (d.data() || {}).m || {}; for (const u in x) m[u] = Object.assign({}, x[u], { b: d.id }); });
+      if (UID && myCard) m[UID] = Object.assign({}, myCard, { b: MYB });   /* 내 카드는 내가 가진 게 가장 최신 */
+      boardCache = { at: Date.now(), m }; return m;
+    }).finally(() => { boardLoading = null; });
+    return boardLoading;
+  }
+  /* 내 카드의 칸 몇 개만 바꿔요 (옷·레벨 기록 같은 묶음은 통째로 바꿔요) */
+  async function writeCard(fields) {
+    myCard = Object.assign(myCard || {}, fields);
+    const ref = db.doc('board/' + MYB), args = [];
+    for (const k in fields) args.push(new FP('m', UID, k), fields[k]);
+    try { await ref.update(...args); }
+    catch (e) { if (e && e.code === 'not-found') await ref.set({ m: { [UID]: fields } }, { merge: true }); else throw e; }
+    if (boardCache) boardCache.m[UID] = Object.assign({}, myCard, { b: MYB });
+  }
+  function cardFrom(json, stars) {
+    let d = {}; try { d = JSON.parse(json || 'null') || {}; } catch (e) {}
+    return { e: d.equip || {}, l: num(d.love), q: d.pets || null, v: d.lvAt || {}, s: num(stars !== undefined ? stars : d.stars && Object.values(d.stars).reduce((a, x) => a + (+x || 0), 0)) };
+  }
+  /* 로그인할 때 내 카드가 내 반 문서에 있는지 확인하고, 없으면 만들어요 */
+  async function ensureCard(ud, saveData) {
+    MYB = bidOf(ud.cls);
+    const m = await loadBoard(true), c = m[UID];
+    const base = Object.assign({ n: ud.nick || '', p: ud.pub !== false, lk: {} }, cardFrom(saveData && saveData.json, saveData && saveData.stars));
+    if (c && c.b === MYB) { const { b, ...rest } = c; myCard = Object.assign({ lk: {} }, rest); }
+    else {
+      if (c && c.b !== MYB) { try { await db.doc('board/' + c.b).update(new FP('m', UID), FV.delete()); } catch (e) {} const { b, ...rest } = c; Object.assign(base, rest, { n: ud.nick || rest.n || '' }); }
+      myCard = null; await writeCard(base);
+    }
+    lastPublic = JSON.stringify({ e: myCard.e, l: myCard.l, q: myCard.q, v: myCard.v, s: myCard.s });
+  }
 
   const authReady = new Promise(res => { const off = auth.onAuthStateChanged(u => { off(); res(u); }); });
 
@@ -39,28 +84,15 @@
     return '잠시 문제가 생겼어요. 다시 해 보세요. (' + c + ')';
   };
 
-  /* ---------- 실시간 구독: 공개한 친구들 + 하트 + 내 로그인 기기 ---------- */
-  function notifyFriends() { friendCbs.forEach(cb => { try { cb(); } catch (e) {} }); }
+  /* ---------- 실시간으로 지켜보는 건 '내 로그인 기기' 문서 하나뿐이에요 ---------- */
   function startWatch() {
     stopWatch();
-    let gotUsers = false, gotHearts = false, done;
-    watchReady = new Promise(r => (done = r));
-    const check = () => { if (gotUsers && gotHearts) done(); };
-    unsubs.push(db.collection('users').where('pub', '==', true).onSnapshot(s => {
-      const m = {}; s.forEach(d => (m[d.id] = d.data())); usersMap = m; gotUsers = true; check(); notifyFriends();
-    }, e => console.warn('[티니] 친구 목록 구독 오류', e)));
-    unsubs.push(db.collection('hearts').onSnapshot(s => {
-      const a = []; s.forEach(d => a.push(d.data())); hearts = a; gotHearts = true; check(); notifyFriends();
-    }, e => console.warn('[티니] 하트 구독 오류', e)));
     unsubs.push(db.doc('private/' + UID).onSnapshot(d => {
       const v = d.exists && d.data().session;
       if (v && TOKEN && v !== TOKEN && !kicked) { kicked = true; window.dispatchEvent(new Event('tini-kicked')); }
     }));
   }
-  function stopWatch() { unsubs.forEach(f => f()); unsubs = []; usersMap = {}; hearts = []; watchReady = null; }
-
-  /* 친구들 탭에는 로그인 아이디 대신 내부 번호(uid)를 써요. 내 줄만 내 아이디로 보여 줘요 */
-  function uidOf(id) { return id === MYID ? UID : (usersMap[id] ? id : null); }
+  function stopWatch() { unsubs.forEach(f => f()); unsubs = []; }
   /* 다른 학생이 올린 값은 화면에 넣기 전에 안전한 글자만 남겨요 (닉네임에 코드를 넣는 공격 막기) */
   const escH = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const clean = v => typeof v === 'string' ? v.replace(/[^\w:.\-가-힣]/g, '')
@@ -68,17 +100,17 @@
     : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [clean(k), clean(x)]))
     : typeof v === 'number' && isFinite(v) ? v : typeof v === 'boolean' ? v : null;
   const num = v => (typeof v === 'number' && isFinite(v) ? v : 0);
-  function heartCount(uid) { return hearts.filter(h => h.to === uid).length; }
+  function heartsTo(m, uid) { let n = 0, at = 0; for (const u in m) { const t = (m[u].lk || {})[uid]; if (t !== undefined) { n++; at = Math.max(at, num(t)); } } return [n, at]; }
 
   async function loadMine() {
     const [u, s] = await Promise.all([db.doc('users/' + UID).get(), db.doc('saves/' + UID).get()]);
-    const ud = u.exists ? u.data() : {};
-    lastPublic = '';
-    lastMin = s.exists ? (s.data().playMin || 0) : 0;
-    return { nick: ud.nick || '', data: s.exists ? s.data().json || null : null };
+    const ud = u.exists ? u.data() : {}, sd = s.exists ? s.data() : null;
+    lastMin = sd ? (sd.playMin || 0) : 0;
+    try { await ensureCard(ud, sd); } catch (e) { console.warn('[티니] 친구 카드 준비 오류', e); }
+    return { nick: ud.nick || '', data: sd ? sd.json || null : null };
   }
   async function begin(user, id) {
-    UID = user.uid; MYID = id; kicked = false;
+    UID = user.uid; MYID = id; kicked = false; myCard = null; boardCache = null; MYB = 'none';
     /* 로그인 아이디는 본인과 선생님만 보는 private 문서에만 두고, 친구들이 보는 users 문서에서는 지워요 */
     await db.doc('private/' + UID).set({ id }, { merge: true });
     await db.doc('users/' + UID).set({ id: firebase.firestore.FieldValue.delete() }, { merge: true });
@@ -95,6 +127,7 @@
       await db.doc('users/' + UID).set({ nick: '', pub: true, created: Date.now(), stars: 0, love: 0 }, { merge: true });
       await db.doc('private/' + UID).set({ session: TOKEN, created: Date.now() }, { merge: true });
       lastMin = 0;
+      try { await ensureCard({ nick: '', pub: true }, null); } catch (e) { console.warn('[티니] 친구 카드 준비 오류', e); }
       startWatch();
       return { ok: true, token: TOKEN, nick: '', data: null };
     },
@@ -130,11 +163,9 @@
         await db.doc('daily/' + UID + '_' + d).set({ uid: UID, id: MYID, date: d, min: firebase.firestore.FieldValue.increment(add), at: Date.now() }, { merge: true });
       }
       if (playMin > (lastMin || 0)) lastMin = playMin;
-      /* 친구들 탭에 보이는 정보는 바뀌었을 때만 올려요 (실시간 갱신 횟수를 줄이려고) */
-      let d = {}; try { d = JSON.parse(json) || {}; } catch (e) {}
-      const pub = { eq: d.equip || {}, love: d.love || 0, pets: d.pets || null, lvAt: d.lvAt || {}, stars: stars || 0 };
-      const key = JSON.stringify(pub);
-      if (key !== lastPublic) { await db.doc('users/' + UID).set(Object.assign({ updated: Date.now() }, pub), { merge: true }); lastPublic = key; }
+      /* 친구들 탭·대항전에 보이는 정보는 바뀌었을 때만 내 반 문서에 올려요 */
+      const pub = cardFrom(json, stars), key = JSON.stringify(pub);
+      if (key !== lastPublic) { try { await writeCard(pub); lastPublic = key; } catch (e) { console.warn('[티니] 친구 카드 저장 오류', e); } }
       return { ok: true };
     },
     async setNickname(id, token, n) {
@@ -153,38 +184,54 @@
       } catch (e) {
         if (e && e.taken) return fail('다른 친구가 이미 쓰고 있는 닉네임이에요. 다른 닉네임을 정해 주세요.');
         console.error('[티니] 닉네임 저장 오류', e);
+        if (e && e.code === 'resource-exhausted') return fail('오늘 서버 사용량이 다 찼어요. 선생님께 알려 주세요. (오후 5시 이후에 다시 돼요)');
         return fail('닉네임을 저장하지 못했어요. 선생님께 알려 주세요: ' + ((e && (e.code || e.message)) || e));
       }
+      try { await writeCard({ n }); } catch (e) { console.warn('[티니] 친구 카드 저장 오류', e); }
       return { ok: true, nick: n };
     },
     async listFriends() {
       if (!UID) return fail('다시 로그인해 주세요.', 'session');
-      if (!watchReady) startWatch();
-      await watchReady;
-      const me = await db.doc('users/' + UID).get();
-      const pub = !me.exists || me.data().pub !== false;
-      const list = Object.keys(usersMap).filter(u => usersMap[u].nick).map(u => {
-        const d = usersMap[u], hs = hearts.filter(h => h.to === u);
-        return { id: u === UID ? MYID : u, nick: escH(d.nick), eq: clean(d.eq) || {}, love: num(d.love), pets: clean(d.pets), lvAt: clean(d.lvAt) || {},
-          stars: num(d.stars), hearts: hs.length, hAt: hs.reduce((m, h) => Math.max(m, num(h.at)), 0) };
+      const m = await loadBoard();
+      const pub = !myCard || myCard.p !== false;
+      /* 친구들 탭에는 로그인 아이디 대신 내부 번호(uid)를 써요. 내 줄만 내 아이디로 보여 줘요 */
+      const list = Object.keys(m).filter(u => m[u].n && m[u].p !== false).map(u => {
+        const d = m[u], [hn, hAt] = heartsTo(m, u);
+        return { id: u === UID ? MYID : u, nick: escH(d.n), eq: clean(d.e) || {}, love: num(d.l), pets: clean(d.q), lvAt: clean(d.v) || {},
+          stars: num(d.s), hearts: hn, hAt };
       });
-      const liked = hearts.filter(h => h.from === UID && usersMap[h.to]).map(h => h.to);
+      const liked = Object.keys((myCard && myCard.lk) || {}).filter(u => m[u]);
       return { ok: true, list, liked, pub };
     },
     async toggleHeart(id, token, targetId) {
       if (!UID) return fail('다시 로그인해 주세요.', 'session');
-      const to = uidOf(targetId);
+      const m = await loadBoard();
+      const to = targetId === MYID ? UID : (m[targetId] ? targetId : null);
       if (!to) return fail('지금은 하트를 줄 수 없는 친구예요.');
       if (to === UID) return fail('내 티니에게는 하트를 줄 수 없어요.');
-      const ref = db.doc('hearts/' + UID + '_' + to), s = await ref.get();
-      if (s.exists) { await ref.delete(); hearts = hearts.filter(h => !(h.from === UID && h.to === to)); return { ok: true, on: false, hearts: heartCount(to) }; }
-      const h = { from: UID, to, at: Date.now() };
-      await ref.set(h); if (!hearts.some(x => x.from === UID && x.to === to)) hearts.push(h);
-      return { ok: true, on: true, hearts: heartCount(to) };
+      if (!myCard) await writeCard({ lk: {} });
+      const lk = Object.assign({}, myCard.lk || {}), on = lk[to] === undefined;
+      if (on) lk[to] = Date.now(); else delete lk[to];
+      await db.doc('board/' + MYB).update(new FP('m', UID, 'lk', to), on ? lk[to] : FV.delete());
+      myCard.lk = lk; m[UID] = Object.assign({}, myCard, { b: MYB });
+      return { ok: true, on, hearts: heartsTo(m, to)[0] };
     },
     async setPublic(id, token, on) {
       if (!UID) return fail('다시 로그인해 주세요.', 'session');
       await db.doc('users/' + UID).set({ pub: !!on }, { merge: true });
+      try { await writeCard({ p: !!on }); } catch (e) { console.warn('[티니] 친구 카드 저장 오류', e); }
+      return { ok: true };
+    },
+    /* 학급 대항전: 우리 반 고르기 (처음 한 번). 내 카드도 그 반 문서로 옮겨요 */
+    async setClass(cls) {
+      if (!UID) return fail('다시 로그인해 주세요.', 'session');
+      const nb = bidOf(cls); if (nb === 'none') return fail('반을 다시 골라 주세요.');
+      await db.doc('users/' + UID).set({ cls }, { merge: true });
+      const card = Object.assign({}, myCard || {}), ob = MYB;
+      if (ob !== nb) {
+        MYB = nb; myCard = null; await writeCard(card);
+        try { await db.doc('board/' + ob).update(new FP('m', UID), FV.delete()); } catch (e) {}
+      }
       return { ok: true };
     },
     async buySnack(id, token, item) {
@@ -225,8 +272,11 @@
   window.TINI_FB = {
     ready: true,
     call(fn, ...args) { if (!API[fn]) return Promise.reject(new Error('없는 함수: ' + fn)); return API[fn](...args).catch(e => { console.error('[티니] ' + fn + ' 오류', e); throw e; }); },
-    /* 친구들·하트가 바뀌면 cb를 불러요 (실시간 갱신) */
+    /* 예전 실시간 갱신 자리 (이제는 탭을 열 때 새로 읽어요) */
     watchFriends(cb) { friendCbs.add(cb); return () => friendCbs.delete(cb); },
-    async signOut() { stopWatch(); UID = MYID = TOKEN = null; kicked = false; try { await auth.signOut(); } catch (e) {} }
+    /* 🏆 대항전에서 반별 카드를 읽을 때 (90초 동안 재사용) */
+    board(force) { return UID ? loadBoard(force) : Promise.resolve({}); },
+    myUid() { return UID; },
+    async signOut() { stopWatch(); UID = MYID = TOKEN = null; myCard = null; boardCache = null; MYB = 'none'; kicked = false; try { await auth.signOut(); } catch (e) {} }
   };
 })();

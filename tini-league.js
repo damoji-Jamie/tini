@@ -16,8 +16,10 @@
 
   let me = null, cfg = Object.assign({}, DEFAULT), btn = null, styled = false;
 
+  let cfgAt = 0;
   async function loadCfg() {
-    try { const d = await db.doc('config/league').get(); cfg = Object.assign({}, DEFAULT, d.exists ? d.data() : {}); } catch (e) {}
+    if (Date.now() - cfgAt < 90000) return;   /* 설정은 90초 동안 다시 쓰기 */
+    try { const d = await db.doc('config/league').get(); cfg = Object.assign({}, DEFAULT, d.exists ? d.data() : {}); cfgAt = Date.now(); } catch (e) {}
     if (!Array.isArray(cfg.classes) || !cfg.classes.length) cfg.classes = DEFAULT.classes;
   }
 
@@ -111,8 +113,9 @@
     if (sel) ok.onclick = async () => {
       if (!me) return close();
       ok.disabled = true;
-      try { await db.doc('users/' + me.uid).set({ cls: sel }, { merge: true }); me.cls = sel; close(); sync(); note(sel + '반으로 대항전에 참가했어요! 🏆 버튼을 눌러 봐요'); }
-      catch (e) { d.querySelector('#lgMsg').textContent = '저장이 안 됐어요. 잠시 후 다시 해 보세요.'; ok.disabled = false; }
+      let r; try { r = await FB.call('setClass', sel); } catch (e) { r = { ok: false, msg: e && e.code === 'resource-exhausted' ? '오늘 서버 사용량이 다 찼어요. 선생님께 알려 주세요.' : '' }; }
+      if (r && r.ok) { me.cls = sel; close(); sync(); note(sel + '반으로 대항전에 참가했어요! 🏆 버튼을 눌러 봐요'); }
+      else { d.querySelector('#lgMsg').textContent = (r && r.msg) || '저장이 안 됐어요. 잠시 후 다시 해 보세요.'; ok.disabled = false; }
     };
   }
 
@@ -122,7 +125,8 @@
     const d = box('<h2>학급 대항전</h2><p class="lg-sub">불러오는 중…</p>', true);
     await loadCfg();
     const rows = [];
-    try { const s = await db.collection('users').get(); s.forEach(x => rows.push(Object.assign({}, x.data(), { uid: x.id }))); }
+    /* 반별 카드 문서 몇 개만 읽어요 (90초 동안 재사용) */
+    try { const m = await FB.board(); for (const u in m) { const c = m[u]; rows.push({ uid: u, cls: c.b === 'none' ? null : c.b, stars: c.s || 0, nick: c.n || '', pub: c.p }); } }
     catch (e) { if (document.body.contains(d)) { d.querySelector('.lg-card').innerHTML = '<h2>학급 대항전</h2><p class="lg-sub">불러오지 못했어요. 잠시 후 다시 해 보세요.</p><button type="button" class="lg-go" id="lgX">닫기</button>'; d.querySelector('#lgX').onclick = close; } return; }
     if (!document.body.contains(d) || !me) return;
     const goal = Math.max(1, Math.round(+cfg.goal) || DEFAULT.goal), byAvg = cfg.rank === 'avg';

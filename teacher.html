@@ -268,7 +268,9 @@ function bindLeague() {
   };
   app.querySelectorAll('select[data-cls]').forEach(sel => sel.onchange = async () => {
     const v = sel.value; sel.disabled = true;
-    try { await db.doc('users/' + sel.dataset.cls).update({ cls: v ? v : firebase.firestore.FieldValue.delete() }); }
+    try { const uid = sel.dataset.cls, ob = bidOf((D.users[uid] || {}).cls);
+      await db.doc('users/' + uid).update({ cls: v ? v : firebase.firestore.FieldValue.delete() });
+      await moveCard(uid, ob, bidOf(v)); }
     catch (e) { alert('바꾸지 못했어요. Firestore 규칙을 새로 게시했는지 확인해 주세요. (' + e.code + ')'); }
     sel.disabled = false; sel.blur(); later();
   });
@@ -304,6 +306,17 @@ async function runMerge(o, n, btn) {
   try { await mergeAccounts(o, n); btn.textContent = '다 옮겼어요'; alert(`${P.id} 학생의 기록을 옮겼어요. 이제 학생이 새 비밀번호로 로그인하면 돼요.`); }
   catch (e) { console.error(e); btn.disabled = false; btn.textContent = '옛 기록 이어 붙이기'; alert('옮기지 못했어요. Firestore 규칙을 새로 게시했는지 확인해 주세요. (' + (e.code || e.message || e) + ')'); }
 }
+/* 친구·대항전 카드는 반마다 문서 하나(board/반)에 있어요 */
+const bidOf = cls => (typeof cls === 'string' && /^[0-9A-Za-z가-힣\-]{1,10}$/.test(cls)) ? cls : 'none';
+async function moveCard(uid, ob, nb) {
+  if (ob === nb) return;
+  const FP = firebase.firestore.FieldPath, d = await db.doc('board/' + ob).get(), c = d.exists && ((d.data().m || {})[uid]);
+  if (!c) return;   /* 학생이 다음에 로그인할 때 알아서 새 반 문서로 옮겨져요 */
+  const b = db.batch();
+  b.set(db.doc('board/' + nb), { m: { [uid]: c } }, { merge: true });
+  b.update(d.ref, new FP('m', uid), firebase.firestore.FieldValue.delete());
+  await b.commit();
+}
 async function mergeAccounts(o, n) {
   const FV = firebase.firestore.FieldValue, ops = [], get = p => db.doc(p).get();
   const [uo, un, so] = await Promise.all([get('users/' + o), get('users/' + n), get('saves/' + o)]);
@@ -320,6 +333,17 @@ async function mergeAccounts(o, n) {
     ops.push(b => b.set(db.doc('daily/' + n + '_' + x.date), Object.assign({}, x, { uid: n, min: FV.increment(x.min || 0) }), { merge: true })); ops.push(b => b.delete(d.ref)); });
   (await db.collection('hearts').where('from', '==', o).get()).forEach(d => { const x = d.data(); if (x.to !== n) ops.push(b => b.set(db.doc('hearts/' + n + '_' + x.to), Object.assign({}, x, { from: n }))); ops.push(b => b.delete(d.ref)); });
   (await db.collection('hearts').where('to', '==', o).get()).forEach(d => { const x = d.data(); if (x.from !== n) ops.push(b => b.set(db.doc('hearts/' + x.from + '_' + n), Object.assign({}, x, { to: n }))); ops.push(b => b.delete(d.ref)); });
+  /* 친구·대항전 카드: 옛 카드를 새 계정으로 옮기고, 친구들이 옛 계정에 준 하트도 새 계정으로 */
+  const FP = firebase.firestore.FieldPath, bs = await db.collection('board').get();
+  let oc = null, nc = null;
+  bs.forEach(d => { const m = (d.data() || {}).m || {};
+    if (m[o]) { oc = m[o]; ops.push(b => b.update(d.ref, new FP('m', o), FV.delete())); }
+    if (m[n]) { nc = m[n]; ops.push(b => b.update(d.ref, new FP('m', n), FV.delete())); }
+    for (const u in m) { if (u === o || u === n) continue; const lk = m[u].lk || {};
+      if (lk[o] !== undefined) ops.push(b => b.update(d.ref, new FP('m', u, 'lk', n), lk[o], new FP('m', u, 'lk', o), FV.delete())); } });
+  if (oc || nc) { const card = Object.assign({}, nc || {}, oc || {}, { lk: Object.assign({}, (nc || {}).lk || {}, (oc || {}).lk || {}) });
+    if (keep.nick !== undefined) card.n = keep.nick;
+    ops.push(b => b.set(db.doc('board/' + bidOf(keep.cls)), { m: { [n]: card } }, { merge: true })); }
   ['users', 'saves', 'private'].forEach(c => ops.push(b => b.delete(db.doc(c + '/' + o))));   /* 옛 계정 문서는 마지막에 지워요 */
   for (let i = 0; i < ops.length; i += 400) { const b = db.batch(); ops.slice(i, i + 400).forEach(f => f(b)); await b.commit(); }
 }

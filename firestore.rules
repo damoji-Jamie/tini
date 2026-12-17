@@ -31,6 +31,30 @@ service cloud.firestore {
                         && (!('cls' in resource.data) || request.resource.data.get('cls', null) == resource.data.cls))
         || (admin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['cls']) && str(request.resource.data, 'cls', 10));
     }
+    // 친구·대항전 카드 — 반마다 문서 하나(board/2-2 …), 안에 학생별 카드 m.{uid}
+    // 학생은 자기 카드만 고칠 수 있고, 자기 반 문서에만 카드를 둘 수 있어요
+    function okCard(c) {
+      return c is map && c.keys().hasOnly(['n', 'p', 's', 'l', 'e', 'q', 'v', 'lk'])
+        && (!('n' in c) || (c.n is string && c.n.matches('^[0-9A-Za-z가-힣_ ]{0,10}$')))
+        && num(c, 's', 0, 200) && num(c, 'l', 0, 1000000000)
+        && (!('p' in c) || c.p is bool)
+        && (!('e' in c) || c.e is map) && (!('v' in c) || c.v is map)
+        && (!('lk' in c) || (c.lk is map && c.lk.size() <= 300));
+    }
+    function myBoard(b) {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('cls', 'none') == b;
+    }
+    match /board/{b} {
+      allow read: if signed();
+      allow write: if admin();
+      allow create: if signed() && request.resource.data.keys().hasOnly(['m'])
+        && request.resource.data.m.keys().hasOnly([request.auth.uid])
+        && okCard(request.resource.data.m[request.auth.uid]) && myBoard(b);
+      allow update: if signed() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['m'])
+        && request.resource.data.m.diff(resource.data.m).affectedKeys().hasOnly([request.auth.uid])
+        && (!(request.auth.uid in request.resource.data.m)
+            || (okCard(request.resource.data.m[request.auth.uid]) && myBoard(b)));
+    }
     // 학급 대항전 설정 — 모두 읽고 선생님만 고침
     match /config/{doc} {
       allow read: if signed();
