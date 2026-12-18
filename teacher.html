@@ -308,6 +308,30 @@ async function runMerge(o, n, btn) {
 }
 /* 친구·대항전 카드는 반마다 문서 하나(board/반)에 있어요 */
 const bidOf = cls => (typeof cls === 'string' && /^[0-9A-Za-z가-힣\-]{1,10}$/.test(cls)) ? cls : 'none';
+/* 업데이트 뒤 아직 로그인하지 않은 학생도 친구 목록·대항전에 보이게, 빠진 카드를 만들어 줘요 (선생님 화면을 열 때 한 번) */
+let synced = false;
+async function syncCards() {
+  if (synced) return; synced = true;
+  try {
+    const FP = firebase.firestore.FieldPath, bs = await db.collection('board').get(), where = {};
+    bs.forEach(d => { const m = (d.data() || {}).m || {}; for (const u in m) where[u] = { b: d.id, c: m[u] }; });
+    const plain = o => (o && typeof o === 'object' && !Array.isArray(o)) ? o : {}, ops = [];
+    for (const uid of Object.keys(D.users)) {
+      const u = D.users[uid], p = D.priv[uid] || {}, id = p.id || u.id;
+      if (!id || id === ADMIN_ID) continue;
+      const want = bidOf(u.cls), have = where[uid];
+      if (have && have.b === want) continue;
+      let card;
+      if (have) card = have.c;   /* 반이 바뀐 학생: 카드를 새 반 문서로 */
+      else { const sv = D.saves[uid] || {}; let g = {}; try { g = JSON.parse(sv.json || 'null') || {}; } catch (e) {}
+        card = { n: u.nick || '', p: u.pub !== false, s: Math.max(0, Math.min(200, +sv.stars || 0)), l: +g.love || 0, e: plain(g.equip), q: Array.isArray(g.pets) ? g.pets : null, v: plain(g.lvAt), lk: {} }; }
+      ops.push(b => b.set(db.doc('board/' + want), { m: { [uid]: card } }, { merge: true }));
+      if (have) ops.push(b => b.update(db.doc('board/' + have.b), new FP('m', uid), firebase.firestore.FieldValue.delete()));
+    }
+    for (let i = 0; i < ops.length; i += 400) { const b = db.batch(); ops.slice(i, i + 400).forEach(f => f(b)); await b.commit(); }
+    if (ops.length) console.log('[티니] 친구 카드 정리', ops.length);
+  } catch (e) { console.warn('[티니] 친구 카드 정리 오류', e); synced = false; }
+}
 async function moveCard(uid, ob, nb) {
   if (ob === nb) return;
   const FP = firebase.firestore.FieldPath, d = await db.doc('board/' + ob).get(), c = d.exists && ((d.data().m || {})[uid]);
@@ -405,6 +429,7 @@ auth.onAuthStateChanged(u => {
   $('csvSum').hidden = $('csvLog').hidden = $('out').hidden = false;
   app.innerHTML = '<div class="card">불러오는 중…</div>';
   watch();
+  setTimeout(syncCards, 5000);
 });
 $('out').onclick = () => auth.signOut();
 </script>
